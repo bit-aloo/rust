@@ -924,10 +924,12 @@ pub(crate) struct FoundExprWouldBeStmt {
 
 #[derive(Subdiagnostic)]
 #[multipart_suggestion(
-    "parentheses are required to parse this as an expression",
+    "parentheses are required to parse this as {$an} {$op} expression",
     applicability = "machine-applicable"
 )]
 pub(crate) struct ExprParenthesesNeeded {
+    an: &'static str,
+    op: &'static str,
     #[suggestion_part(code = "(")]
     left: Span,
     #[suggestion_part(code = ")")]
@@ -935,8 +937,8 @@ pub(crate) struct ExprParenthesesNeeded {
 }
 
 impl ExprParenthesesNeeded {
-    pub(crate) fn surrounding(s: Span) -> Self {
-        ExprParenthesesNeeded { left: s.shrink_to_lo(), right: s.shrink_to_hi() }
+    pub(crate) fn surrounding(s: Span, an: &'static str, op: &'static str) -> Self {
+        ExprParenthesesNeeded { an, op, left: s.shrink_to_lo(), right: s.shrink_to_hi() }
     }
 }
 
@@ -1811,27 +1813,6 @@ pub(crate) struct ParenthesesInForHeadSugg {
     #[suggestion_part(code = " ")]
     pub left: Span,
     #[suggestion_part(code = " ")]
-    pub right: Span,
-}
-
-#[derive(Diagnostic)]
-#[diag("unexpected parentheses surrounding `match` arm pattern")]
-pub(crate) struct ParenthesesInMatchPat {
-    #[primary_span]
-    pub span: Vec<Span>,
-    #[subdiagnostic]
-    pub sugg: ParenthesesInMatchPatSugg,
-}
-
-#[derive(Subdiagnostic)]
-#[multipart_suggestion(
-    "remove parentheses surrounding the pattern",
-    applicability = "machine-applicable"
-)]
-pub(crate) struct ParenthesesInMatchPatSugg {
-    #[suggestion_part(code = "")]
-    pub left: Span,
-    #[suggestion_part(code = "")]
     pub right: Span,
 }
 

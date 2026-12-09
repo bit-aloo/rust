@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 
 use rand::RngExt;
 use rustc_abi::{Align, Size};
+use rustc_ast::Mutability;
 use rustc_target::spec::Os;
 
 use crate::shims::files::{BIG_ACCESS, DynFileDescriptionRef, FdNum, FileDescription};
@@ -65,7 +66,7 @@ pub trait UnixFileDescription: FileDescription {
 
     /// Implementation of fcntl(F_GETFL) for this FD.
     fn get_flags<'tcx>(&self, _ecx: &mut MiriInterpCx<'tcx>) -> InterpResult<'tcx, Scalar> {
-        throw_unsup_format!("fcntl: {} is not supported for F_GETFL", self.name());
+        throw_unsup_format!("fcntl: F_GETFL is not supported on {}", self.name());
     }
 
     /// Implementation of fcntl(F_SETFL) for this FD.
@@ -74,7 +75,7 @@ pub trait UnixFileDescription: FileDescription {
         _flag: i32,
         _ecx: &mut MiriInterpCx<'tcx>,
     ) -> InterpResult<'tcx, Scalar> {
-        throw_unsup_format!("fcntl: {} is not supported for F_SETFL", self.name());
+        throw_unsup_format!("fcntl: F_SETFL is not supported on {}", self.name());
     }
 
     /// Returns this file description as a Unix socket, if it represents one.
@@ -372,7 +373,7 @@ pub trait EvalContextExt<'tcx>: crate::MiriInterpCxExt<'tcx> {
         fd_num: i32,
         buf: Pointer,
         count: u64,
-        offset: Option<i128>,
+        offset: Option<i64>,
         dest: &MPlaceTy<'tcx>,
     ) -> InterpResult<'tcx> {
         let ecx = self.eval_context_mut();
@@ -423,7 +424,7 @@ pub trait EvalContextExt<'tcx>: crate::MiriInterpCxExt<'tcx> {
         fd_num: i32,
         buf: Pointer,
         count: u64,
-        offset: Option<i128>,
+        offset: Option<i64>,
         dest: &MPlaceTy<'tcx>,
     ) -> InterpResult<'tcx> {
         let ecx = self.eval_context_mut();
@@ -492,7 +493,7 @@ pub trait EvalContextExt<'tcx>: crate::MiriInterpCxExt<'tcx> {
                     "preadv: vectored reads with offsets aren't supported on Solaris"
                 )
             }
-            Some(ecx.read_scalar(offset)?.to_int(offset.layout.size)?)
+            Some(ecx.read_int::<i64>(offset)?)
         } else {
             None
         };
@@ -518,6 +519,7 @@ pub trait EvalContextExt<'tcx>: crate::MiriInterpCxExt<'tcx> {
                 Align::ONE,
                 MemoryKind::Stack,
                 AllocInit::Uninit,
+                Mutability::Mut,
             )?
             .into();
 
@@ -599,7 +601,7 @@ pub trait EvalContextExt<'tcx>: crate::MiriInterpCxExt<'tcx> {
                     "pwritev: vectored writes with offsets aren't supported on Solaris"
                 )
             }
-            Some(ecx.read_scalar(offset)?.to_int(offset.layout.size)?)
+            Some(ecx.read_int::<i64>(offset)?)
         } else {
             None
         };
@@ -625,6 +627,7 @@ pub trait EvalContextExt<'tcx>: crate::MiriInterpCxExt<'tcx> {
                 Align::ONE,
                 MemoryKind::Stack,
                 AllocInit::Uninit,
+                Mutability::Mut,
             )?
             .into();
 
@@ -685,7 +688,7 @@ trait EvalContextPrivExt<'tcx>: crate::MiriInterpCxExt<'tcx> {
         fd: DynFileDescriptionRef,
         ptr: Pointer,
         len: u64,
-        offset: Option<i128>,
+        offset: Option<i64>,
         finish: DynMachineCallback<'tcx, Result<u64, IoError>>,
     ) -> InterpResult<'tcx> {
         let ecx = self.eval_context_mut();
@@ -735,7 +738,7 @@ trait EvalContextPrivExt<'tcx>: crate::MiriInterpCxExt<'tcx> {
         fd: DynFileDescriptionRef,
         ptr: Pointer,
         len: u64,
-        offset: Option<i128>,
+        offset: Option<i64>,
         finish: DynMachineCallback<'tcx, Result<u64, IoError>>,
     ) -> InterpResult<'tcx> {
         let ecx = self.eval_context_mut();

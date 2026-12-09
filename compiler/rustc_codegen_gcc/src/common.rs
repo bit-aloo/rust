@@ -56,20 +56,19 @@ impl<'gcc, 'tcx> CodegenCx<'gcc, 'tcx> {
         &self,
         global_alloc: GlobalAlloc<'tcx>,
         need_symbol_name: bool,
-    ) -> Result<(RValue<'gcc>, Option<SymbolName<'tcx>>), u64> {
+    ) -> Result<(RValue<'gcc>, Option<&'tcx str>), u64> {
         let alloc = match global_alloc {
             GlobalAlloc::Function { instance, .. } => {
                 return Ok((
                     self.get_fn_addr(instance, None),
-                    need_symbol_name.then(|| self.tcx.symbol_name(instance)),
+                    need_symbol_name.then(|| self.symbol_name(instance)),
                 ));
             }
             GlobalAlloc::Static(def_id) => {
                 assert!(self.tcx.is_static(def_id));
                 return Ok((
                     self.get_static(def_id).get_address(None),
-                    need_symbol_name
-                        .then(|| self.tcx.symbol_name(Instance::mono(self.tcx, def_id))),
+                    need_symbol_name.then(|| self.symbol_name(Instance::mono(self.tcx, def_id))),
                 ));
             }
             GlobalAlloc::TypeId { .. } => {
@@ -111,7 +110,7 @@ impl<'gcc, 'tcx> CodegenCx<'gcc, 'tcx> {
             let global = self.declare_global_with_linkage(&name, typ, GlobalKind::Internal);
 
             global.global_set_initializer_rvalue(init);
-            return Ok((global.get_address(None), Some(SymbolName::new(self.tcx, &name))));
+            return Ok((global.get_address(None), Some(SymbolName::new(self.tcx, &name).name)));
         }
 
         let value = match alloc.inner().mutability {
@@ -125,6 +124,14 @@ impl<'gcc, 'tcx> CodegenCx<'gcc, 'tcx> {
         }
 
         Ok((value, None))
+    }
+
+    pub(crate) fn const_struct(&self, values: &[RValue<'gcc>], packed: bool) -> RValue<'gcc> {
+        let fields: Vec<_> = values.iter().map(|value| value.get_type()).collect();
+        // FIXME(antoyo): cache the type? It's anonymous, so probably not.
+        let typ = self.type_struct(&fields, &struct_attributes(packed, None));
+        let struct_type = typ.is_struct().expect("struct type");
+        self.context.new_struct_constructor(None, struct_type.as_type(), None, values)
     }
 }
 
@@ -257,14 +264,6 @@ impl<'gcc, 'tcx> ConstCodegenMethods for CodegenCx<'gcc, 'tcx> {
             self.type_ptr_to(self.layout_of(self.tcx.types.str_).gcc_type(self)),
         );
         (cs, self.const_usize(len as u64))
-    }
-
-    fn const_struct(&self, values: &[RValue<'gcc>], packed: bool) -> RValue<'gcc> {
-        let fields: Vec<_> = values.iter().map(|value| value.get_type()).collect();
-        // FIXME(antoyo): cache the type? It's anonymous, so probably not.
-        let typ = self.type_struct(&fields, &struct_attributes(packed, None));
-        let struct_type = typ.is_struct().expect("struct type");
-        self.context.new_struct_constructor(None, struct_type.as_type(), None, values)
     }
 
     fn const_vector(&self, values: &[RValue<'gcc>]) -> RValue<'gcc> {
@@ -436,6 +435,11 @@ pub trait TypeReflection<'gcc, 'tcx> {
     fn is_u128(&self, cx: &CodegenCx<'gcc, 'tcx>) -> bool;
 
     fn is_vector(&self) -> bool;
+
+    /// Like `unqualified()`, but strips all the layers (`const`, `volatile`, alignment) instead
+    /// of only the outermost one. `unqualified()` returns the type itself once there's nothing
+    /// left to strip, which ends the loop.
+    fn fully_unqualified(&self) -> Type<'gcc>;
 }
 
 impl<'gcc, 'tcx> TypeReflection<'gcc, 'tcx> for Type<'gcc> {
@@ -512,20 +516,20 @@ impl<'gcc, 'tcx> TypeReflection<'gcc, 'tcx> for Type<'gcc> {
     }
 
     fn is_i128(&self, cx: &CodegenCx<'gcc, 'tcx>) -> bool {
-        self.unqualified() == cx.i128_type.unqualified()
+        self.fully_unqualified() == cx.i128_type.fully_unqualified()
     }
 
     fn is_u128(&self, cx: &CodegenCx<'gcc, 'tcx>) -> bool {
-        self.unqualified() == cx.u128_type.unqualified()
+        self.fully_unqualified() == cx.u128_type.fully_unqualified()
     }
 
     fn is_vector(&self) -> bool {
+        self.fully_unqualified().dyncast_vector().is_some()
+    }
+
+    fn fully_unqualified(&self) -> Type<'gcc> {
         let mut typ = *self;
         loop {
-            if typ.dyncast_vector().is_some() {
-                return true;
-            }
-
             let old_type = typ;
             typ = typ.unqualified();
             if old_type == typ {
@@ -533,6 +537,6 @@ impl<'gcc, 'tcx> TypeReflection<'gcc, 'tcx> for Type<'gcc> {
             }
         }
 
-        false
+        typ
     }
 }
